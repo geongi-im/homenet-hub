@@ -1,0 +1,63 @@
+
+# Loads default set of integrations. Do not remove.
+default_config:
+
+# Load frontend themes from the themes folder
+frontend:
+  themes: !include_dir_merge_named themes
+
+automation: !include automations.yaml
+script: !include scripts.yaml
+scene: !include scenes.yaml
+
+# Google Home (google_assistant 수동 연동). README 0장 구글홈 연동 참고
+# 프로젝트 ID 는 secrets.yaml, 서비스 계정 키는 SERVICE_ACCOUNT.json. 둘 다 git 에 올리지 않는다
+google_assistant:
+  project_id: !secret google_project_id
+  service_account: !include SERVICE_ACCOUNT.json
+  report_state: true
+  expose_by_default: false
+  entity_config:
+    light.living_room_light_1:
+      expose: true
+      name: 거실 조명 1
+      room: 거실
+    light.living_room_light_2:
+      expose: true
+      name: 거실 조명 2
+      room: 거실
+    light.living_room_light_3:
+      expose: true
+      name: 거실 조명 3
+      room: 거실
+    climate.living_room_heating:
+      expose: true
+      name: 거실 난방
+      room: 거실
+    climate.master_bedroom_heating:
+      expose: true
+      name: 안방 난방
+      room: 안방
+    climate.dressing_room_heating:
+      expose: true
+      name: 옷방 난방
+      room: 옷방
+    climate.study_heating:
+      expose: true
+      name: 서재 난방
+      room: 서재
+    switch.elevator_call:
+      expose: true
+      name: 엘리베이터 호출
+
+# 엘리베이터 호출을 구글홈 타일로 쓰기 위한 스위치. 켜면 호출 버튼을 한 번 누르고, 상태는 늘 꺼짐
+template:
+  - switch:
+      - name: 엘리베이터 호출
+        unique_id: homenet_elevator_call_switch
+        state: "{{ false }}"
+        turn_on:
+          - action: button.press
+            target:
+              entity_id: button.elevator_call
+        turn_off: []

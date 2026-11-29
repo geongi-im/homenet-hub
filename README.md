@@ -5,12 +5,12 @@
 
 ```
 구글홈 -> Cloudflare Tunnel(ha.<도메인>) -> Home Assistant <-> MQTT <-> app <-> EW11 <-> RS-485 버스
-                                                                  |
-                                                       패킷 추적 화면 (127.0.0.1:8000)
+                                                  |                  |
+                                  Nest Audio (엘베 안내, Cast)    패킷 추적 화면 (127.0.0.1:8000)
 ```
 
 - 최종 갱신: 2026-11-29
-- 현재 단계: 프로토콜 검증 완료, Docker 스택(HA + MQTT + app) 기동. 다음은 HA 초기 설정과 구글홈 연동
+- 현재 단계: 구글홈 음성/앱으로 조명, 난방, 엘베 호출 동작. Nest Audio 로 엘베 도착 안내. 노트북에서 운영 중
 
 ## 0. 실행 (Docker 스택)
 
@@ -22,7 +22,7 @@ homenet-hub/
   Dockerfile             app 이미지 (python:3.13-slim)
   requirements.txt       fastapi, uvicorn, paho-mqtt
   .env.example           .env 로 복사해서 쓴다 (EW11 주소, 터널 토큰). .env 는 git 에 올리지 않는다
-  app/
+  app/                   소스만 둔다. 컨테이너에 바인드 마운트 (/app)
     main.py                진입점. 아래 기능을 한 프로세스에서 같이 돌린다
     config.py              환경변수 설정
     ew11.py                EW11 TCP 연결 (앱 전체에서 하나), 프레임 분리, 송신
@@ -34,12 +34,18 @@ homenet-hub/
       index.html
       css/style.css
       js/app.js
-  logs/                  패킷 추적 캡처 로그 (git 제외)
+  data/                  실행 중에 생기는 것 전부. 백업은 이 폴더와 .env 만 하면 된다
+    ha/                    HA /config (바인드 마운트). git 에는 아래 4개만 올린다
+      configuration.yaml     구글홈 노출, 엘베 스위치
+      automations.yaml       엘베 안내 자동화
+      scripts.yaml, scenes.yaml
+      (git 제외) secrets.yaml, SERVICE_ACCOUNT.json, .storage/, home-assistant_v2.db, 로그, *.bak-*
+    logs/                  패킷 추적 캡처 로그 (git 제외, 컨테이너 /logs)
 ```
 
 | 서비스 | 컨테이너 | 켜지는 조건 | 내용 |
 |---|---|---|---|
-| homeassistant | homenet-ha | 항상 | 설정/DB 는 Docker 볼륨 `homenet-hub_ha_config` 에 저장 |
+| homeassistant | homenet-ha | 항상 | 설정/DB 는 `data/ha` 에 저장 |
 | mosquitto | homenet-mqtt | 항상 | MQTT 브로커. compose 내부에서만 열림 |
 | app | homenet-app | 항상 | `app/`. 브리지 + 패킷 추적 화면 http://127.0.0.1:8000 |
 | cloudflared | homenet-tunnel | 프로필 `tunnel` | 구글홈용 외부 접속 |
@@ -51,45 +57,167 @@ docker logs -f homenet-app
 ```
 
 - EW11 접속은 app 하나만 한다. 브리지와 패킷 추적 화면이 같은 연결을 같이 쓴다.
-- app 을 고친 뒤에는 `docker compose up -d --build app` 으로 다시 띄운다. HA 와 MQTT 는 그대로 둔다.
+- app 을 고친 뒤에는 `docker restart homenet-app` 만 하면 된다 (소스가 바인드 마운트되어 있다). HA 와 MQTT 는 그대로 둔다.
+  `requirements.txt` 를 바꿨을 때만 `docker compose up -d --build app` 으로 이미지를 다시 만든다.
 
 - HA: 집에서 http://localhost:8123, 밖에서는 Tailscale 로 http://<노트북 Tailscale IP>:8123
 - MQTT(1883)는 compose 내부 네트워크에서만 열려 있다. 밖으로 포트를 내지 않는다.
-- HA 데이터는 프로젝트 폴더가 아니라 Docker 볼륨에 있다. `docker compose down` 으로는 지워지지 않고, `docker compose down -v` 를 하면 **계정과 설정이 모두 지워진다.**
-  백업은 HA 의 설정 > 시스템 > 백업 을 쓴다.
+- HA 데이터는 `data/ha` 에 있다. 탐색기나 편집기로 바로 열 수 있다. yaml 을 고친 뒤에는 HA 화면에서 다시 불러오기 하거나 `docker restart homenet-ha`.
+  - 이 폴더를 지우면 **계정과 설정이 모두 지워진다.** HA 를 멈춘 상태에서 폴더째 복사하면 백업이 된다. HA 의 설정 > 시스템 > 백업 도 쓸 수 있다.
+  - 2026-11-29 에 Docker 볼륨 `homenet-hub_ha_config` 에서 옮겼다 (체크섬 확인). 예전 볼륨은 아직 지우지 않았다.
+- git 에 올라가는 HA 파일에는 비밀 정보를 넣지 않는다. 구글 프로젝트 ID 같은 값은 `secrets.yaml` 에 두고 `!secret` 으로 참조한다.
 
 ### HA 처음 설정
 
 1. http://localhost:8123 에서 계정을 만든다. **비밀번호는 길게** 하고, 프로필에서 **2단계 인증(MFA)** 을 켠다 (로그인 화면이 외부에 열리기 때문).
 2. 설정 > 기기 및 서비스 > 통합 구성요소 추가 > **MQTT**, 브로커 `mosquitto`, 포트 `1883` (인증 없음).
 3. "홈넷" 기기 아래에 엔티티가 자동으로 생긴다.
-4. HTTP 설정은 **설정 > 시스템 > 네트워크** 에서 한다. HA 2026.11 부터 `configuration.yaml` 의 `http:` 는 무시된다 (HA 수리 알림 `yaml_still_present_after_migration`).
-   - 로그인 실패 차단: 켜고 횟수는 5 정도. 기본값은 꺼져 있다 (`login_attempts_threshold: -1`).
-   - 리버스 프록시: X-Forwarded-For 사용, 신뢰 프록시 `172.30.0.10` (cloudflared 컨테이너). 터널을 쓰기 전에 해 둔다.
-   - 저장하면 HA 가 재시작되고, **5분 안에 브라우저에서 새 설정을 확인**해야 한다. 확인하지 않으면 이전 설정으로 되돌아간다.
-   - 화면의 항목 이름은 아직 직접 보지 않았다. 위 메뉴 위치는 HA 수리 알림 문구 기준이다.
+4. **설정 > 시스템 > 네트워크** 의 HTTP 서버 부분 (2026-11-29 적용). HA 2026.11 부터 `configuration.yaml` 의 `http:` 는 무시된다 (HA 수리 알림 `yaml_still_present_after_migration`).
+   - 리버스 프록시: "X-Forwarded-For 신뢰" 켜기, "신뢰할 수 있는 프록시" 에 `172.30.0.10` (cloudflared 컨테이너). HA 가 `172.30.0.10/32` 로 저장한다. 터널을 쓰기 전에 해 둔다.
+   - IP 차단: "IP 차단 활성화" 켜기, "로그인 시도 횟수 무제한" 끄기, "차단 전 로그인 시도 횟수" 5. 기본값은 무제한이다 (`login_attempts_threshold: -1`).
+   - 저장하면 HA 가 재시작되고, **5분 안에 "새 HTTP 서버 구성 확인" 창에서 확인**을 눌러야 한다. 누르지 않으면 이전 설정으로 되돌아간다.
+   - 적용 결과는 `/config/.storage/http` 에서 볼 수 있다.
+   - 터널 뒤에서도 HA 로그에 실제 접속 IP 가 찍힌다 (구글 서버 108.177.x 확인). 신뢰 프록시 설정이 동작한다는 뜻이다.
    - Docker Desktop 에서는 LAN/Tailscale 접속이 모두 게이트웨이 IP 하나로 보일 수 있다. 그 상태에서 차단이 걸리면 집 안 접속이 한꺼번에 막힌다.
      이때는 `docker exec homenet-ha rm /config/ip_bans.yaml` 후 `docker restart homenet-ha` 로 푼다 (미검증).
+5. 같은 화면의 **Home Assistant URL**:
+   - 인터넷: `https://ha.<도메인>` (외부 접속 절차 4번)
+   - 로컬 네트워크: "자동" 을 끄고 `http://192.168.45.240:8123` (노트북 LAN IP). 자동값은 컨테이너 IP(`http://172.30.0.2:8123`)라서
+     Nest Audio 가 HA 의 음성 파일을 받아 가지 못한다. 노트북 IP 가 바뀌면 여기도 바꾼다.
 
-| 엔티티 | 종류 | MQTT 토픽 |
-|---|---|---|
-| 거실 조명 1~3 | light | `homenet/light/N/state`, `.../set` (ON/OFF) |
-| 거실/안방/옷방/서재 난방 | climate (off/heat, 16~30도) | `homenet/heat/N/mode`, `target`, `current`, 각 `/set` |
-| 엘리베이터 호출 | button (하행 호출) | `homenet/elevator/call` |
-| 엘리베이터 층 | sensor | `homenet/elevator/floor` (호출 중에만 값, 대기 중 `-`) |
-| 엘리베이터 상태 | sensor | `homenet/elevator/status` (대기/호출됨/이동 중/도착) |
+entity_id 는 영어로 쓴다. 브리지가 MQTT discovery 에 `default_entity_id` 를 넣어 처음 등록될 때 아래 ID 로 생긴다.
+지정하지 않으면 HA 가 한글 이름을 로마자로 바꿔 `light.homnes_geosil_jomyeong_1` 같은 ID 를 만든다.
+
+| 엔티티 | entity_id | 종류 | MQTT 토픽 |
+|---|---|---|---|
+| 거실 조명 1~3 | `light.living_room_light_1` ~ `_3` | light | `homenet/light/N/state`, `.../set` (ON/OFF) |
+| 거실 난방 | `climate.living_room_heating` | climate (off/heat, 16~30도) | `homenet/heat/1/mode`, `target`, `current`, 각 `/set` |
+| 안방 난방 | `climate.master_bedroom_heating` | climate | `homenet/heat/2/...` |
+| 옷방 난방 | `climate.dressing_room_heating` | climate | `homenet/heat/3/...` |
+| 서재 난방 | `climate.study_heating` | climate | `homenet/heat/4/...` |
+| 엘리베이터 호출 | `button.elevator_call` | button (하행 호출) | `homenet/elevator/call` |
+| 엘리베이터 층 | `sensor.elevator_floor` | sensor | `homenet/elevator/floor` (호출 중에만 값, 대기 중 `-`) |
+| 엘리베이터 상태 | `sensor.elevator_status` | sensor | `homenet/elevator/status` (대기/호출됨/이동 중/도착) |
+| 엘리베이터 호출 (구글홈용) | `switch.elevator_call` | template switch | 없음. HA 설정에 있다 (구글홈 연동 참고) |
 
 - 브리지가 EW11 과 끊기면 모든 엔티티가 "사용 불가"로 바뀐다 (`homenet/bridge/availability`).
 - 꺼진 방의 희망온도를 바꾸면 그 방 난방이 켜진다. 월패드와 같은 동작이다.
 - 엘베 "도착"은 15초 동안 유지된 뒤 "대기"로 돌아간다. 알림 자동화의 트리거로 쓴다.
+- 이미 로마자 ID 로 등록된 엔티티는 `default_entity_id` 를 넣어도 바뀌지 않는다. 2026-11-29 에 아래 방법으로 한 번에 바꿨다.
+  - HA 를 멈추고 (`docker stop homenet-ha`) 볼륨을 다른 컨테이너에 붙여 다음을 같이 고친다:
+    `.storage/core.entity_registry` 의 `entity_id`, `.storage/core.restore_state`, `configuration.yaml`, `automations.yaml`,
+    기록 DB 의 `states_meta.entity_id` 와 `statistics_meta.statistic_id` (기록이 새 ID 로 이어지게).
+  - 바꾸기 전 파일은 `*.bak-rename-20261129` 로 `data/ha` 에 남겨 두었다.
+  - 구글홈은 entity_id 로 기기를 구분하므로 ID 를 바꾸면 구글 쪽에서는 새 기기가 된다. 중복이 보이면 "헤이 구글, 기기 동기화해 줘".
 
 ### 외부 접속 (구글홈용)
 
-1. Cloudflare Zero Trust > Networks > Tunnels 에서 터널을 만들고 토큰을 `.env` 의 `TUNNEL_TOKEN` 에 넣는다.
-2. 터널의 Public hostname: `ha.<도메인>` -> `http://homeassistant:8123`
-3. `docker compose --profile tunnel up -d`
-4. HA 설정 > 시스템 > 네트워크 에서 외부 URL 을 `https://ha.<도메인>` 으로 지정한다.
-5. 도메인은 `.env` 와 Cloudflare 에만 두고 이 README 에는 적지 않는다.
+2026-11-29 구성 완료. 외부에서 `https://ha.<도메인>` 이 HA 를 연다.
+
+1. Cloudflare 대시보드 > 네트워크 > 터널 에서 터널을 만든다 (이름 `homenet`).
+   - 처음이면 Zero Trust 를 먼저 켜야 한다. 무료 플랜(0달러, 50명)이어도 **카드 등록을 요구**한다.
+2. 터널 > 경로 추가 > **게시된 애플리케이션**: 서브도메인 `ha`, 도메인 선택, 서비스 URL `http://homeassistant:8123`.
+   DNS CNAME 은 Cloudflare 가 자동으로 만든다.
+3. 터널 개요의 설치 명령에서 토큰을 복사해 `.env` 의 `TUNNEL_TOKEN` 에 넣는다.
+   화면에는 토큰이 가려져 있으니 "Copy to clipboard" 로 복사한다. 토큰은 채팅이나 문서에 붙이지 않는다.
+4. `docker compose --profile tunnel up -d`. 로그에 `Registered tunnel connection` 이 나오면 연결된 것이다.
+5. HA 설정 > 시스템 > 네트워크 > 인터넷 URL 을 `https://ha.<도메인>` 으로 지정한다.
+6. 도메인은 `.env` 와 Cloudflare 에만 두고 이 README 에는 적지 않는다.
+
+### 구글홈 연동 (google_assistant 수동 설정)
+
+2026-11-29 연결 완료. Nabu Casa 없이 무료로 쓴다. 구글홈 앱에는 "[test] Homenet" 으로 보인다 (테스트 상태로 계속 쓴다, 인증 심사 안 함).
+
+1. **Google Home Developer Console** (console.home.google.com) 에서 프로젝트를 만든다. 프로젝트 ID 는 HA 설정에 들어간다.
+2. Cloud-to-cloud > 통합 추가 > Setup 화면:
+
+| 항목 | 값 |
+|---|---|
+| Integration name | Homenet |
+| Device type | Light, Scene, Thermostat |
+| App icon | 144x144 투명 PNG, **파일 이름이 `<프로젝트 ID>.png` 여야 한다** |
+| OAuth Client ID | `https://oauth-redirect.googleusercontent.com/r/<프로젝트 ID>` |
+| Client secret | 아무 문자열 (HA 는 쓰지 않는다) |
+| Authorization URL | `https://ha.<도메인>/auth/authorize` |
+| Token URL | `https://ha.<도메인>/auth/token` |
+| Cloud fulfillment URL | `https://ha.<도메인>/api/google_assistant` |
+| Scope | `email`, `name` |
+| Have Google transmit Client ID and secret via HTTP basic auth header | **끈다** |
+
+   - basic auth 옵션을 켜면 HA 가 토큰 요청에서 client_id 를 못 찾아 거절한다.
+     증상: 구글홈 앱에서 로그인과 OTP 까지 끝난 뒤 "연결할 수 없음", HA 로그에 `/auth/token` invalid authentication (2026-11-29 실제로 겪음).
+3. **Google Cloud 콘솔** (같은 프로젝트):
+   - HomeGraph API 사용 설정.
+   - IAM 및 관리자 > 서비스 계정 만들기 (`homenet-ha`). 역할은 주지 않았다. 상태 보고(report_state)가 역할 없이 되는지는 아직 확인하지 않았다.
+   - 서비스 계정 > 키 > 키 추가 > JSON. 받은 파일을 `data/ha/SERVICE_ACCOUNT.json` 으로 옮기고 내려받은 원본은 지운다.
+     **이 키는 git 에 올리지 않는다** (.gitignore 에서 제외됨).
+4. HA `configuration.yaml` 에 추가하고 HA 를 재시작한다:
+
+```yaml
+google_assistant:
+  project_id: <프로젝트 ID>
+  service_account: !include SERVICE_ACCOUNT.json
+  report_state: true
+  expose_by_default: false
+  entity_config:
+    light.living_room_light_1: {expose: true, name: 거실 조명 1, room: 거실}
+    light.living_room_light_2: {expose: true, name: 거실 조명 2, room: 거실}
+    light.living_room_light_3: {expose: true, name: 거실 조명 3, room: 거실}
+    climate.living_room_heating: {expose: true, name: 거실 난방, room: 거실}
+    climate.master_bedroom_heating: {expose: true, name: 안방 난방, room: 안방}
+    climate.dressing_room_heating: {expose: true, name: 옷방 난방, room: 옷방}
+    climate.study_heating: {expose: true, name: 서재 난방, room: 서재}
+    switch.elevator_call: {expose: true, name: 엘리베이터 호출}
+
+# 엘리베이터 호출을 구글홈 타일로 쓰기 위한 스위치. 켜면 호출 버튼을 한 번 누르고, 상태는 늘 꺼짐
+template:
+  - switch:
+      - name: 엘리베이터 호출
+        unique_id: homenet_elevator_call_switch
+        state: "{{ false }}"
+        turn_on:
+          - action: button.press
+            target:
+              entity_id: button.elevator_call
+        turn_off: []
+```
+
+   - 실제 파일은 위 내용을 펼친 형식으로 쓰여 있다. 검사: `docker exec homenet-ha python -m homeassistant --script check_config -c /config`
+   - **엘베를 button 으로 노출하면 구글에서 장면(Scene)이 되어 앱 기기 목록에 안 보인다** (음성으로만 실행). 그래서 template switch 를 만들어 노출한다.
+     타일을 한 번 탭하면 바로 호출되니 주의한다.
+   - 엘베 층수는 구글홈에 물어볼 수 없다. 구글에 넘길 수 있는 센서는 온도, 습도 같은 정해진 종류뿐이다. 대신 Nest Audio 안내를 쓴다 (아래).
+5. 폰의 Google Home 앱 (**개발자 콘솔과 같은 Google 계정**) > + > 기기 > Google Home 과 호환 > "[test] Homenet" 검색 >
+   HA 로그인 + MFA. 목록에 안 보이면 계정을 확인하고 몇 분 기다린다.
+
+### Nest Audio 엘베 안내
+
+2026-11-29 구성. 엘베가 15층을 지나면 미리 알리고, 집 층(23층)에 도착하면 다시 알린다.
+
+1. 설정 > 기기 및 서비스 > **Google Cast** 추가. HA 가 Docker 브리지 네트워크에 있어 mDNS 자동 검색이 안 되므로 "알려진 호스트" 에 IP 를 직접 넣는다.
+   - Nest Audio `192.168.45.93` -> `media_player.living_room_nest_audio`
+   - LG TV `192.168.45.234` 도 같이 잡혔다 (`media_player.lg_webos_tv_qned85kra`, 안 씀)
+   - 두 IP 는 DHCP 예약이 안 되어 있다. 바뀌면 Cast 가 끊기니 공유기에서 예약해 두는 것이 좋다.
+2. TTS 는 기본 설치된 Google Translate (`tts.google_translate`) 를 쓴다. 기본 언어가 영어라서 호출할 때 `language: ko` 를 넣는다.
+3. 로컬 네트워크 URL 을 노트북 LAN IP 로 지정해야 Nest Audio 가 음성 파일을 받아 간다 (HA 처음 설정 5번).
+   Windows 방화벽은 Docker Desktop Backend 허용 규칙이 Wi-Fi(공용 프로필)에 걸려 있어서 따로 열 필요가 없었다.
+4. 자동화 2개 (`/config/automations.yaml`, HA 화면 설정 > 자동화 에서 편집 가능):
+
+| 자동화 | 트리거 / 조건 | 안내 문구 |
+|---|---|---|
+| `automation.elevator_passed_15f_announce` | `sensor.elevator_floor` 가 바뀔 때. 상태가 호출됨/이동 중이고, 이전 층이 15 미만(지하 포함)이고 새 층이 15~22 | "엘리베이터가 (층)층을 지났습니다. 곧 도착합니다." |
+| `automation.elevator_arrived_announce` | `sensor.elevator_status` 가 "도착" 이 될 때 | "엘리베이터가 도착했습니다." |
+
+   - 층 값은 약 2초마다 갱신되어 15층을 건너뛸 수 있다. 그래서 "15 미만에서 15 이상으로 넘어가는 순간" 을 잡고, 실제 넘은 층을 말한다 (예: 16층).
+   - 호출 시작 직후 층(`-` 에서 바뀐 첫 값)은 무시한다. 엘베가 이미 15층 이상에 있거나 24층 이상에서 내려오면 15층 안내 없이 도착 안내만 나온다.
+5. 엘베를 부르지 않고 시험하는 법: MQTT 로 상태만 흉내 낸다. 브리지는 `status`/`floor` 토픽을 구독하지 않으므로 버스로는 아무것도 나가지 않는다.
+
+```bash
+P() { MSYS_NO_PATHCONV=1 docker exec homenet-mqtt mosquitto_pub -h localhost -q 1 -r -t "homenet/elevator/$1" -m "$2"; }
+P status "이동 중"; P floor "10"; sleep 2; P floor "16"; sleep 9; P status "도착"; sleep 9
+P floor "-"; P status "대기"     # 끝나면 반드시 원래 값으로 되돌린다 (retained)
+```
+
+   - 2026-11-29 흉내 테스트로 두 안내 모두 재생 확인. 같은 날 실제 호출 1회로 도착 안내 확인 (엘베가 22층에 있어서 15층 안내는 실제로는 아직 미확인).
 
 ---
 
@@ -515,11 +643,12 @@ F7 0D 01 34 01 41 10 00 [상태] [층] [호기] [XOR] EE
 ## 12. 이후 공통 단계: HA + 구글홈
 
 - 2026-11-29: Home Assistant, Mosquitto, app 을 Docker 로 노트북에 기동했다 (0장). HA 는 EW11 에 직접 붙지 않고 app 의 브리지가 MQTT 로 중계한다.
-  - **노트북은 꺼지면 음성 제어도 끊긴다.** 상시 켜두는 기기(미니PC, 라즈베리파이, NAS)를 검토한다. 옮길 때는 `.env` 와 HA 백업만 가져가면 된다.
-- 구글홈 무료 연동: google_assistant integration 수동 설정 (Nabu Casa 미사용)
-  - 전제: HA 외부 HTTPS 접근 (보유 도메인 + Cloudflare 라면 Cloudflare Tunnel 추천)
-  - 구글이 콘솔을 Actions on Google 에서 Google Home Developer Console 로 옮겼다. 2025년 가이드와 현재 화면이 다를 수 있다.
+  - **노트북은 꺼지면 음성 제어도 끊긴다.** 노트북을 상시 켜 두고 서버로 쓰기로 했다 (2026-11-29). 다른 기기로 옮길 때는 `.env` 와 `data/` 만 가져가면 된다.
+- 2026-11-29: 구글홈 무료 연동 완료. google_assistant integration 수동 설정 (Nabu Casa 미사용, 0장 구글홈 연동)
+  - 외부 HTTPS 는 Cloudflare Tunnel (0장 외부 접속). 포트포워딩은 하지 않는다.
+  - 구글이 콘솔을 Actions on Google 에서 Google Home Developer Console 로 옮겼다. 2025년 가이드와 화면이 다르다. 0장 표가 2026-11 화면 기준이다.
 - 엘베: 브리지가 호출 버튼, 층 센서, 상태 센서(대기/호출됨/이동 중/도착)를 만든다 (0장 엔티티 표).
+  구글홈에는 template switch 로 노출하고, 도착 안내는 Nest Audio 로 한다 (0장).
 - 제어 명령은 모두 **ACK(엘베는 조회 상태값) 확인 + 재시도**를 한다 (조명 충돌 사례). 브리지에 구현되어 있다.
 
 ## 13. 실패 시 손실 평가
@@ -547,10 +676,19 @@ F7 0D 01 34 01 41 10 00 [상태] [층] [호기] [XOR] EE
 - [x] 패킷 추적 화면의 엘베 해석을 이 집 형식(BCD 층)으로 수정
 - [x] Docker 스택 (HA + Mosquitto + app) 기동, 브리지 -> MQTT 상태 발행 확인 (2026-11-29, 노트북)
 - [x] 브리지와 패킷 추적을 app 하나로 통합, EW11 접속 1개로 줄임 (2026-11-29)
-- [ ] HA 초기 설정: 계정 + MFA, MQTT 통합 추가, 네트워크 설정(로그인 차단, 신뢰 프록시)
-- [ ] HA 화면에서 조명/난방/엘베 실제 제어 확인
-- [ ] 상시 구동 기기 결정
-- [ ] Cloudflare Tunnel + 구글홈 연동
+- [x] HA 초기 설정: 계정 + MFA, MQTT 통합 추가, 네트워크 설정(로그인 차단, 신뢰 프록시) (2026-11-29)
+- [x] HA 화면에서 조명 실제 제어 확인 (거실 조명 1, 실물 점등 확인. 2026-11-29)
+- [x] Cloudflare Tunnel, 외부 URL (2026-11-29)
+- [x] 구글홈 연동: 조명 3, 난방 4, 엘베 호출 스위치 (2026-11-29)
+- [x] entity_id 영어로 변경 + 브리지 discovery 에 `default_entity_id` (2026-11-29)
+- [x] Nest Audio 엘베 안내 (15층 통과, 도착). 도착 안내는 실제 호출로 확인 (2026-11-29)
+- [ ] 15층 통과 안내를 실제 호출로 확인 (엘베가 아래층에 있을 때)
+- [x] 구글홈 상태 반영: 월패드에서 켜고 끈 조명이 구글홈 앱에 보임 (2026-11-29 사용자 확인)
+- [x] 소스/데이터 폴더 분리: app 바인드 마운트, HA 데이터를 `data/ha` 로 이전, git 에는 HA yaml 만 (2026-11-29)
+- [ ] Nest Audio, LG TV DHCP 예약
+- [ ] `data/` 백업 방법 정하기 (HA 자동 백업 또는 폴더 복사. 서비스 계정 키와 로그인 정보는 여기에만 있다)
+- [ ] 예전 Docker 볼륨 `homenet-hub_ha_config` 삭제 (`data/ha` 로 며칠 문제없이 돌면)
+- [x] 상시 구동: 노트북을 서버로 계속 쓴다 (2026-11-29 결정). Windows 재부팅 후 로그인해야 Docker Desktop 이 시작된다
 
 ## 15. 참고 링크
 

@@ -1,4 +1,14 @@
 .env
 __pycache__/
-# 패킷 추적 캡처 로그
+# 예전 패킷 추적 로그 위치 (지금은 data/logs)
 logs/
+
+# 실행 데이터 (README 0장). HA 는 직접 쓰는 설정 파일만 git 에 올린다.
+# 로그인 정보(.storage), 구글 서비스 계정 키, secrets.yaml, DB, 로그, 백업 파일은 올리지 않는다
+/data/*
+!/data/ha/
+/data/ha/*
+!/data/ha/configuration.yaml
+!/data/ha/automations.yaml
+!/data/ha/scripts.yaml
+!/data/ha/scenes.yaml

@@ -1,0 +1,44 @@
+- id: homenet_elevator_arrived_announce
+  alias: 엘베 도착 안내 (Nest Audio)
+  description: 호출한 엘베가 집 층(23층)에 도착하면 거실 Nest Audio 로 안내한다. 도착 = 브리지 상태가 호출 중에서 대기로 돌아온 순간
+  mode: single
+  triggers:
+    - trigger: state
+      entity_id: sensor.elevator_status
+      to: 도착
+  actions:
+    - action: tts.speak
+      target:
+        entity_id: tts.google_translate
+      data:
+        media_player_entity_id: media_player.living_room_nest_audio
+        language: ko
+        message: 엘리베이터가 도착했습니다.
+- id: homenet_elevator_passed_15_announce
+  alias: 엘베 15층 통과 안내 (Nest Audio)
+  description: 호출한 엘베가 올라오다 15층 이상에 처음 닿으면 미리 안내한다. 층 값은 2초마다 갱신되어 15 를 건너뛸 수 있으므로 15 미만에서 15 이상으로 넘어가는 순간을 잡는다. 23층으로 바로 뛰면 도착 안내만 나온다
+  mode: single
+  triggers:
+    - trigger: state
+      entity_id: sensor.elevator_floor
+  conditions:
+    - condition: state
+      entity_id: sensor.elevator_status
+      state:
+        - 호출됨
+        - 이동 중
+    - condition: template
+      value_template: >-
+        {% set f = trigger.from_state.state if trigger.from_state else "-" %}
+        {% set t = trigger.to_state.state if trigger.to_state else "-" %}
+        {% set fv = -1 if f.startswith("B") else f | int(-100) %}
+        {% set tv = t | int(-100) %}
+        {{ fv != -100 and fv < 15 and 15 <= tv < 23 }}
+  actions:
+    - action: tts.speak
+      target:
+        entity_id: tts.google_translate
+      data:
+        media_player_entity_id: media_player.living_room_nest_audio
+        language: ko
+        message: "엘리베이터가 {{ trigger.to_state.state }}층을 지났습니다. 곧 도착합니다."

@@ -12,9 +12,9 @@ services:
     environment:
       TZ: Asia/Seoul
     volumes:
-      # HA 가 만드는 설정/DB/로그인 정보는 Docker 볼륨에 둔다 (프로젝트 폴더에 두지 않음).
+      # HA 설정/DB/로그인 정보는 디스크의 data/ha 에 둔다. git 에는 직접 쓰는 yaml 만 올린다 (.gitignore)
       # HTTP 설정(신뢰 프록시, 로그인 차단)은 HA 2026.11 부터 UI 에서만 한다. README 0장 참고
-      - ha_config:/config
+      - ./data/ha:/config
     ports:
       - "8123:8123"   # 집 LAN 과 Tailscale 에서 접속. 외부 공개는 cloudflared 로만
     depends_on:
@@ -43,8 +43,12 @@ services:
       EW11_HOST: ${EW11_HOST}
       EW11_PORT: ${EW11_PORT:-8899}
       MQTT_HOST: mosquitto
+      LOG_DIR: /logs
     volumes:
-      - ./logs:/app/logs   # 패킷 추적 캡처 로그
+      # 소스를 그대로 붙인다. app/ 을 고친 뒤에는 docker restart homenet-app 만 하면 된다
+      # (requirements.txt 를 바꿨을 때만 docker compose up -d --build app)
+      - ./app:/app
+      - ./data/logs:/logs   # 패킷 추적 캡처 로그
     ports:
       # 패킷 추적 화면. 이 PC 에서만 열린다. 폰으로 보려면 앞의 127.0.0.1: 을 뺀다
       - "127.0.0.1:${WEB_PORT:-8000}:8000"
@@ -65,9 +69,6 @@ services:
     networks:
       homenet:
         ipv4_address: 172.30.0.10   # HA 네트워크 설정의 신뢰 프록시와 같아야 한다
-
-volumes:
-  ha_config:
 
 networks:
   homenet:
