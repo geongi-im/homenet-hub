@@ -28,6 +28,8 @@ AVAIL = f"{BASE}/bridge/availability"
 
 LIGHTS = {1: "거실 조명 1", 2: "거실 조명 2", 3: "거실 조명 3"}
 ROOMS = {1: "거실", 2: "안방", 3: "옷방", 4: "서재"}
+# HA entity_id 에 쓰는 영어 이름. 지정하지 않으면 HA 가 한글 이름을 로마자로 바꿔 ID 를 만든다
+ROOM_IDS = {1: "living_room", 2: "master_bedroom", 3: "dressing_room", 4: "study"}
 
 ELEV_ARRIVED_HOLD = 15  # 도착 표시를 유지하는 시간(초)
 
@@ -82,6 +84,7 @@ class Bridge:
         for n, name in LIGHTS.items():
             configs.append(("light", f"homenet_light_{n}", {
                 "name": name,
+                "default_entity_id": f"light.living_room_light_{n}",
                 "command_topic": f"{BASE}/light/{n}/set",
                 "state_topic": f"{BASE}/light/{n}/state",
                 "payload_on": "ON",
@@ -90,6 +93,7 @@ class Bridge:
         for n, room in ROOMS.items():
             configs.append(("climate", f"homenet_heat_{n}", {
                 "name": f"{room} 난방",
+                "default_entity_id": f"climate.{ROOM_IDS[n]}_heating",
                 "modes": ["off", "heat"],
                 "mode_command_topic": f"{BASE}/heat/{n}/mode/set",
                 "mode_state_topic": f"{BASE}/heat/{n}/mode",
@@ -104,17 +108,20 @@ class Bridge:
             }))
         configs.append(("button", "homenet_elevator_call", {
             "name": "엘리베이터 호출",
+            "default_entity_id": "button.elevator_call",
             "command_topic": f"{BASE}/elevator/call",
             "payload_press": "PRESS",
             "icon": "mdi:elevator",
         }))
         configs.append(("sensor", "homenet_elevator_floor", {
             "name": "엘리베이터 층",
+            "default_entity_id": "sensor.elevator_floor",
             "state_topic": f"{BASE}/elevator/floor",
             "icon": "mdi:elevator-passenger",
         }))
         configs.append(("sensor", "homenet_elevator_status", {
             "name": "엘리베이터 상태",
+            "default_entity_id": "sensor.elevator_status",
             "state_topic": f"{BASE}/elevator/status",
             "json_attributes_topic": f"{BASE}/elevator/raw",
             "icon": "mdi:elevator",
