@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EW11 패킷 추적</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body>
+<header>
+  <div class="brand"><b>EW11 패킷 추적</b><span class="mono" id="target">-</span></div>
+  <div class="status">
+    <span class="rx" id="rx" title="바이트가 들어올 때 켜짐"><i></i>RX</span>
+    <span class="conn"><span class="dot" id="connDot"></span><span id="connText">대기</span></span>
+    <span class="mono hide-sm" id="rate">0 B/s</span>
+    <span class="hide-sm">마지막 수신 <span id="lastRx">-</span></span>
+    <button id="runBtn" class="primary" disabled>수집 시작</button>
+  </div>
+</header>
+
+<main>
+  <section class="top">
+    <div class="card verdict">
+      <div class="v-head">
+        <div>
+          <div class="v-label">엘베 판정</div>
+          <div class="v-title"><span class="dot" id="vDot"></span><span id="vTitle">서버 연결 대기</span></div>
+          <div class="v-detail" id="vDetail">브라우저가 서버에 접속하면 상태가 표시됩니다</div>
+        </div>
+        <div class="v-figure" id="vFigure">
+          <div class="n" id="cElev">0</div>
+          <div class="cap"><span class="mono">0x34</span> 프레임</div>
+        </div>
+      </div>
+      <div class="activity">
+        <svg id="act" viewBox="0 0 1200 64" preserveAspectRatio="none" role="img" aria-label="최근 2분 동안의 초당 프레임 수"></svg>
+        <div class="act-meta">
+          <span>2분 전</span>
+          <span class="legend">
+            <span><i style="background:var(--bar)"></i>프레임/초</span>
+            <span><i style="background:var(--accent)"></i><span class="mono">0x34</span></span>
+            <span><i style="background:var(--neg)"></i>junk</span>
+            <span><i style="background:var(--text-2);width:2px"></i>마커</span>
+          </span>
+          <span>지금</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="card stats">
+      <div class="stat"><span class="k">수신 바이트</span><span class="v" id="cBytes">0</span></div>
+      <div class="stat"><span class="k">프레임</span><span class="v" id="cFrames">0</span></div>
+      <div class="stat"><span class="k">버려진 바이트</span><span class="v"><span id="cJunk">0</span><small id="cJunkPct"></small></span></div>
+      <div class="stat-sep"></div>
+      <div class="stat"><span class="k">체크섬 xor 일치</span><span class="v" id="cCsXor">0</span></div>
+      <div class="stat"><span class="k">체크섬 sum 일치</span><span class="v" id="cCsSum">0</span></div>
+      <div class="stat"><span class="k">체크섬 불일치</span><span class="v" id="cCsBad">0</span></div>
+      <div class="stat-sep"></div>
+      <div class="stat path"><span class="k">로그</span><span class="v" id="logPath" title="">-</span></div>
+      <div class="stat"><span class="k">브라우저</span><span class="v" style="font-family:var(--sans);font-weight:400;font-size:13px" id="wsState">연결 중</span></div>
+    </div>
+  </section>
+
+  <section class="card marker">
+    <div class="field">
+      <input id="markText" type="text" placeholder="마커 내용, 예: 거실 조명 켬" autocomplete="off">
+      <span class="kbd">Enter</span>
+    </div>
+    <button class="primary" id="markBtn">마커 남기기</button>
+    <div class="quick">
+      <button data-q="a) 대기, 조작 없음"><span class="mono">a</span>대기</button>
+      <button data-q="b) 조명 조작"><span class="mono">b</span>조명</button>
+      <button data-q="c) 난방 온도 변경"><span class="mono">c</span>난방</button>
+      <button data-q="d) 엘베 화면 열기와 호출"><span class="mono">d</span>엘베</button>
+    </div>
+    <div class="hint">조작 직전에 남기세요. 마커 시각이 기준점이 되고, 고유 프레임 탭에서 그 뒤에 처음 나온 프레임에 신규 표시가 붙습니다</div>
+  </section>
+
+  <section class="card panel">
+    <nav class="tabs">
+      <button data-tab="live" class="active">실시간</button>
+      <button data-tab="uniq">고유 프레임<span class="cnt" id="nUniq">0</span></button>
+      <button data-tab="devs">기기코드<span class="cnt" id="nDevs">0</span></button>
+    </nav>
+
+    <div id="v-live" class="view active">
+      <div class="toolbar">
+        <select id="fDev"><option value="">기기코드 전체</option></select>
+        <input id="fText" type="text" placeholder="hex 검색, 예: 34 01">
+        <label class="chk"><input type="checkbox" id="fNewOnly">처음 보는 프레임만</label>
+        <label class="chk"><input type="checkbox" id="fRaw">원시 수신 묶음</label>
+        <span class="spacer"></span>
+        <label class="chk"><input type="checkbox" id="fAuto" checked>자동 스크롤</label>
+        <button id="pauseBtn">일시정지</button>
+        <button id="clearBtn">화면 지우기</button>
+      </div>
+      <div id="live"></div>
+      <div class="panel-foot">
+        <span class="b-frame">f7 시작</span><span class="b-meta">0d 길이</span><span class="b-meta">01 주소</span>
+        <span class="b-dev">34 기기코드</span><span>데이터</span><span class="b-cs">체크섬</span><span class="b-frame">ee 끝</span>
+      </div>
+    </div>
+
+    <div id="v-uniq" class="view">
+      <div class="toolbar">
+        <select id="uSort">
+          <option value="last">마지막 수신순</option>
+          <option value="first">처음 수신순</option>
+          <option value="count">횟수순</option>
+          <option value="since">기준점 이후 횟수순</option>
+        </select>
+        <select id="uDev"><option value="">기기코드 전체</option></select>
+        <label class="chk"><input type="checkbox" id="uNewOnly">기준점 이후 신규만</label>
+        <span class="spacer"></span>
+        <span class="hint">기준점 <span class="mono" id="baseAt">없음</span></span>
+        <button id="baseBtn">지금을 기준점으로</button>
+      </div>
+      <div class="tablewrap">
+        <table>
+          <thead><tr><th>프레임</th><th>기기</th><th class="num">횟수</th><th class="num">기준점 이후</th>
+            <th>처음</th><th>마지막</th><th>체크섬</th><th>해석</th></tr></thead>
+          <tbody id="uBody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div id="v-devs" class="view">
+      <div class="toolbar"><span class="hint">이름은 이 브라우저에만 저장됩니다. 기기코드의 의미는 스니핑으로 직접 확정하세요</span></div>
+      <div class="tablewrap">
+        <table>
+          <thead><tr><th>기기코드</th><th>이름</th><th class="num">프레임 누적</th><th class="num">고유 프레임</th>
+            <th>마지막</th><th>예시</th></tr></thead>
+          <tbody id="dBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script src="/static/js/app.js"></script>
+</body>
+</html>

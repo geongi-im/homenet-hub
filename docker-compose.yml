@@ -1,0 +1,76 @@
+# homenet-hub: 월패드 RS-485(EW11) -> MQTT -> Home Assistant -> 구글홈
+#
+# 실행:  docker compose up -d --build
+# 터널:  .env 에 TUNNEL_TOKEN 을 넣은 뒤  docker compose --profile tunnel up -d
+name: homenet-hub
+
+services:
+  homeassistant:
+    image: ghcr.io/home-assistant/home-assistant:stable
+    container_name: homenet-ha
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Seoul
+    volumes:
+      # HA 가 만드는 설정/DB/로그인 정보는 Docker 볼륨에 둔다 (프로젝트 폴더에 두지 않음).
+      # HTTP 설정(신뢰 프록시, 로그인 차단)은 HA 2026.11 부터 UI 에서만 한다. README 0장 참고
+      - ha_config:/config
+    ports:
+      - "8123:8123"   # 집 LAN 과 Tailscale 에서 접속. 외부 공개는 cloudflared 로만
+    depends_on:
+      - mosquitto
+    networks:
+      homenet:
+        ipv4_address: 172.30.0.2
+
+  mosquitto:
+    image: eclipse-mosquitto:2
+    container_name: homenet-mqtt
+    restart: unless-stopped
+    # 이미지에 들어 있는 설정: 1883 리스너, 익명 허용. 포트를 밖으로 열지 않아 compose 내부에서만 쓴다
+    command: mosquitto -c /mosquitto-no-auth.conf
+    networks:
+      homenet:
+        ipv4_address: 172.30.0.3
+
+  # 이 프로젝트의 앱 (app/). EW11 연결 하나로 브리지(MQTT/HA)와 패킷 추적 화면을 같이 돌린다
+  app:
+    build: .
+    container_name: homenet-app
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Seoul
+      EW11_HOST: ${EW11_HOST}
+      EW11_PORT: ${EW11_PORT:-8899}
+      MQTT_HOST: mosquitto
+    volumes:
+      - ./logs:/app/logs   # 패킷 추적 캡처 로그
+    ports:
+      # 패킷 추적 화면. 이 PC 에서만 열린다. 폰으로 보려면 앞의 127.0.0.1: 을 뺀다
+      - "127.0.0.1:${WEB_PORT:-8000}:8000"
+    depends_on:
+      - mosquitto
+    networks:
+      homenet:
+        ipv4_address: 172.30.0.4
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: homenet-tunnel
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN}
+    profiles: ["tunnel"]
+    networks:
+      homenet:
+        ipv4_address: 172.30.0.10   # HA 네트워크 설정의 신뢰 프록시와 같아야 한다
+
+volumes:
+  ha_config:
+
+networks:
+  homenet:
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
