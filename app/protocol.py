@@ -135,23 +135,31 @@ def build(*body: int) -> bytes:
     """F7 부터 체크섬 직전까지 받아 체크섬과 EE 를 붙인다."""
     raw = bytes(body)
     out = raw + bytes([xor(raw), ETX])
-    assert out[0] == STX and out[1] == len(out)
-    assert out[3] in WRITABLE_DEVS  # 다른 기기로는 절대 보내지 않는다
+    # assert 는 python -O 로 실행하면 꺼지므로 if/raise 로 검사한다
+    if len(out) < 4 or out[0] != STX or out[1] != len(out):
+        raise ValueError(f"프레임 형식 오류: {out.hex(' ')}")
+    if out[3] not in WRITABLE_DEVS:  # 다른 기기(특히 가스)로는 절대 보내지 않는다
+        raise ValueError(f"송신 금지 기기코드 {out[3]:02X}: {out.hex(' ')}")
     return out
 
 
 def light_frame(n: int, on: bool) -> bytes:
-    assert 1 <= n <= 3
+    if not 1 <= n <= 3:
+        raise ValueError(f"조명 번호 범위 밖: {n}")
     return build(0xF7, 0x0B, 0x01, DEV_LIGHT, 0x02, 0x40, 0x10 + n, 0x01 if on else 0x02, 0x00)
 
 
 def heat_power_frame(n: int, on: bool) -> bytes:
-    assert 1 <= n <= 4
+    if not 1 <= n <= 4:
+        raise ValueError(f"난방 방 번호 범위 밖: {n}")
     return build(0xF7, 0x0B, 0x01, DEV_HEAT, 0x02, 0x46, 0x10 + n, 0x01 if on else 0x04, 0x00)
 
 
 def heat_temp_frame(n: int, temp: int) -> bytes:
-    assert 1 <= n <= 4 and TEMP_MIN <= temp <= TEMP_MAX
+    if not 1 <= n <= 4:
+        raise ValueError(f"난방 방 번호 범위 밖: {n}")
+    if not TEMP_MIN <= temp <= TEMP_MAX:
+        raise ValueError(f"희망온도 범위({TEMP_MIN}~{TEMP_MAX}) 밖: {temp}")
     return build(0xF7, 0x0B, 0x01, DEV_HEAT, 0x02, 0x45, 0x10 + n, temp, 0x00)
 
 
