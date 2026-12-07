@@ -14,6 +14,32 @@
         media_player_entity_id: media_player.living_room_nest_audio
         language: ko
         message: 엘리베이터가 도착했습니다.
+- id: homenet_elevator_call_floor_announce
+  alias: 엘베 호출 시 현재 층 안내 (Nest Audio)
+  description: 호출이 접수되면(대기/도착 -> 호출됨/이동 중) 엘베가 지금 몇 층에 있는지 바로 안내한다. 브리지는 상태 다음에 층을 보내므로 1초 기다린 뒤 층을 읽는다
+  mode: single
+  triggers:
+    - trigger: state
+      entity_id: sensor.elevator_status
+      from:
+        - 대기
+        - 도착
+      to:
+        - 호출됨
+        - 이동 중
+  actions:
+    - delay: "00:00:01"
+    - condition: template
+      value_template: "{{ states('sensor.elevator_floor') not in ['-', 'unknown', 'unavailable', ''] }}"
+    - action: tts.speak
+      target:
+        entity_id: tts.google_translate
+      data:
+        media_player_entity_id: media_player.living_room_nest_audio
+        language: ko
+        message: >-
+          {% set f = states('sensor.elevator_floor') %}
+          엘리베이터를 호출했습니다. 지금 {{ '지하 ' ~ f[1:] if f.startswith('B') else f }}층에 있습니다.
 - id: homenet_elevator_passed_15_announce
   alias: 엘베 15층 통과 안내 (Nest Audio)
   description: 호출한 엘베가 올라오다 15층 이상에 처음 닿으면 미리 안내한다. 층 값은 2초마다 갱신되어 15 를 건너뛸 수 있으므로 15 미만에서 15 이상으로 넘어가는 순간을 잡는다. 23층으로 바로 뛰면 도착 안내만 나온다

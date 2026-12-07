@@ -192,6 +192,7 @@ template:
 ### Nest Audio 엘베 안내
 
 2026-11-29 구성. 엘베가 15층을 지나면 미리 알리고, 집 층(23층)에 도착하면 다시 알린다.
+2026-12-07 추가: 호출이 접수되면 엘베의 현재 층을 바로 알린다.
 
 1. 설정 > 기기 및 서비스 > **Google Cast** 추가. HA 가 Docker 브리지 네트워크에 있어 mDNS 자동 검색이 안 되므로 "알려진 호스트" 에 IP 를 직접 넣는다.
    - Nest Audio `192.168.45.93` -> `media_player.living_room_nest_audio`
@@ -200,10 +201,11 @@ template:
 2. TTS 는 기본 설치된 Google Translate (`tts.google_translate`) 를 쓴다. 기본 언어가 영어라서 호출할 때 `language: ko` 를 넣는다.
 3. 로컬 네트워크 URL 을 노트북 LAN IP 로 지정해야 Nest Audio 가 음성 파일을 받아 간다 (HA 처음 설정 5번).
    Windows 방화벽은 Docker Desktop Backend 허용 규칙이 Wi-Fi(공용 프로필)에 걸려 있어서 따로 열 필요가 없었다.
-4. 자동화 2개 (`/config/automations.yaml`, HA 화면 설정 > 자동화 에서 편집 가능):
+4. 자동화 3개 (`/config/automations.yaml`, HA 화면 설정 > 자동화 에서 편집 가능):
 
 | 자동화 | 트리거 / 조건 | 안내 문구 |
 |---|---|---|
+| `automation.elevator_call_floor_announce` | `sensor.elevator_status` 가 대기/도착 에서 호출됨/이동 중 으로 바뀔 때. 1초 뒤 층을 읽고, 층이 `-` 면 말하지 않음 | "엘리베이터를 호출했습니다. 지금 (층)층에 있습니다." (지하는 "지하 2층") |
 | `automation.elevator_passed_15f_announce` | `sensor.elevator_floor` 가 바뀔 때. 상태가 호출됨/이동 중이고, 이전 층이 15 미만(지하 포함)이고 새 층이 15~22 | "엘리베이터가 (층)층을 지났습니다. 곧 도착합니다." |
 | `automation.elevator_arrived_announce` | `sensor.elevator_status` 가 "도착" 이 될 때 | "엘리베이터가 도착했습니다." |
 
