@@ -16,7 +16,7 @@
         message: 엘리베이터가 도착했습니다.
 - id: homenet_elevator_call_floor_announce
   alias: 엘베 호출 시 현재 층 안내 (Nest Audio)
-  description: 호출이 접수되면(대기/도착 -> 호출됨/이동 중) 엘베가 지금 몇 층에 있는지 바로 안내한다. 브리지는 상태 다음에 층을 보내므로 1초 기다린 뒤 층을 읽는다
+  description: 호출이 접수되면(대기/도착 -> 호출됨/이동 중) 엘베가 지금 몇 층이고 올라가는지 내려가는지 안내한다. 브리지는 상태 다음에 층을 보내므로 1초 기다린 뒤 층을 읽고, 층 값이 한 번 더 바뀔 때까지(최대 5초) 기다려 방향을 정한다. 상태 바이트의 A/B 는 이 집에서 일관되지 않아 쓰지 않는다. 5초 안에 안 바뀌면 층만 말한다
   mode: single
   triggers:
     - trigger: state
@@ -29,8 +29,21 @@
         - 이동 중
   actions:
     - delay: "00:00:01"
+    # HA 가 "8" 같은 값을 숫자로 바꿔 담으므로, 쓸 때마다 | string 으로 되돌린다
+    - variables:
+        f1: "{{ states('sensor.elevator_floor') }}"
     - condition: template
-      value_template: "{{ states('sensor.elevator_floor') not in ['-', 'unknown', 'unavailable', ''] }}"
+      value_template: "{{ f1 | string not in ['-', 'unknown', 'unavailable', ''] }}"
+    - wait_for_trigger:
+        - trigger: state
+          entity_id: sensor.elevator_floor
+          to: ~
+      timeout: "00:00:05"
+      continue_on_timeout: true
+    - condition: template
+      value_template: >-
+        {{ states('sensor.elevator_status') in ['호출됨', '이동 중']
+           and states('sensor.elevator_floor') != '23' }}
     - action: tts.speak
       target:
         entity_id: tts.google_translate
@@ -38,8 +51,15 @@
         media_player_entity_id: media_player.living_room_nest_audio
         language: ko
         message: >-
-          {% set f = states('sensor.elevator_floor') %}
-          엘리베이터를 호출했습니다. 지금 {{ '지하 ' ~ f[1:] if f.startswith('B') else f }}층에 있습니다.
+          {% set f1 = f1 | string %}
+          {% set f2 = states('sensor.elevator_floor') %}
+          {% set f2 = f1 if f2 in ['-', 'unknown', 'unavailable', ''] else f2 %}
+          {% set v1 = 0 - (f1[1:] | int(0)) if f1.startswith('B') else f1 | int(0) %}
+          {% set v2 = 0 - (f2[1:] | int(0)) if f2.startswith('B') else f2 | int(0) %}
+          {% set name = '지하 ' ~ f2[1:] if f2.startswith('B') else f2 %}
+          {% if v2 > v1 %}지금 {{ name }}층, 올라가는 중입니다.
+          {% elif v2 < v1 %}지금 {{ name }}층, 내려가는 중입니다.
+          {% else %}지금 {{ name }}층입니다.{% endif %}
 - id: homenet_elevator_passed_15_announce
   alias: 엘베 15층 통과 안내 (Nest Audio)
   description: 호출한 엘베가 올라오다 15층 이상에 처음 닿으면 미리 안내한다. 층 값은 2초마다 갱신되어 15 를 건너뛸 수 있으므로 15 미만에서 15 이상으로 넘어가는 순간을 잡는다. 23층으로 바로 뛰면 도착 안내만 나온다
