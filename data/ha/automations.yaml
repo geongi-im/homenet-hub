@@ -16,7 +16,7 @@
         message: 엘리베이터가 도착했습니다.
 - id: homenet_elevator_call_floor_announce
   alias: 엘베 호출 시 현재 층 안내 (Nest Audio)
-  description: 호출이 접수되면(대기/도착 -> 호출됨/이동 중) 엘베가 지금 몇 층이고 올라가는지 내려가는지 안내한다. 브리지는 상태 다음에 층을 보내므로 1초 기다린 뒤 층을 읽고, 층 값이 한 번 더 바뀔 때까지(최대 5초) 기다려 방향을 정한다. 상태 바이트의 A/B 는 이 집에서 일관되지 않아 쓰지 않는다. 5초 안에 안 바뀌면 층만 말한다
+  description: 호출이 접수되면(대기/도착 -> 호출됨/이동 중) 엘베가 지금 몇 층이고 올라가는지 내려가는지 안내한다. 브리지는 상태 다음에 층을 보내므로 1초 기다린 뒤 층을 읽고, 층 값이 한 번 더 바뀔 때까지(최대 20초) 기다려 방향을 정한다. 엘베가 다른 층에 서 있으면 5초로는 모자라 방향을 놓쳤다(2026-12-17). 상태 바이트의 A/B 는 이 집에서 일관되지 않아 쓰지 않는다. 20초 안에 안 바뀌면 층만 말한다
   mode: single
   triggers:
     - trigger: state
@@ -38,7 +38,7 @@
         - trigger: state
           entity_id: sensor.elevator_floor
           to: ~
-      timeout: "00:00:05"
+      timeout: "00:00:20"
       continue_on_timeout: true
     - condition: template
       value_template: >-
